@@ -10,8 +10,15 @@ export const prerender = true;
 
 const entries = await getCollection('jobs');
 const jobs: Job[] = sortByNewest(
-    entries.map((entry) => ({ slug: entry.id, ...entry.data })),
+  entries.map((entry) => ({ slug: entry.id, ...entry.data })),
 );
+const departments = [...new Set(jobs.map((job) => job.department))].sort((a, b) =>
+  a.localeCompare(b),
+);
+const locations = [...new Set(jobs.map((job) => job.location))].sort((a, b) =>
+  a.localeCompare(b),
+);
+const jobsJson = JSON.stringify(jobs).replace(/</g, '\\u003c');
 ---
 
 <Layout title="Caldova Careers — Open roles">
@@ -29,12 +36,147 @@ const jobs: Job[] = sortByNewest(
     {jobs.length === 0 ? (
       <EmptyState text="There are no open roles right now. Check back soon." />
     ) : (
-      <div
-        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
-        data-testid="roles-grid"
-      >
-        {jobs.map((job) => <RoleCard job={job} />)}
-      </div>
+      <>
+        <section
+          class="mb-8 grid grid-cols-1 gap-5 rounded-xl border border-slate-700 bg-slate-900 p-5 sm:grid-cols-2"
+          aria-label="Filter open roles"
+          data-testid="role-filters"
+        >
+          <fieldset data-testid="department-filter">
+            <legend class="mb-2 font-medium text-slate-100">Department</legend>
+            <p id="department-filter-help" class="mb-2 text-sm text-slate-400">
+              Choose any departments to include. Click an option to toggle it.
+            </p>
+            <div class="max-h-52 space-y-2 overflow-y-auto rounded-md border border-slate-600 bg-slate-950 p-3">
+              {departments.map((department) => (
+                <label class="flex items-start gap-3 text-slate-100">
+                  <input
+                    type="checkbox"
+                    name="department"
+                    value={department}
+                    aria-describedby="department-filter-help"
+                    class="mt-1 h-4 w-4 accent-[#2E6CFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2E6CFC]"
+                    data-testid="department-filter-option"
+                  />
+                  <span>{department}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset data-testid="location-filter">
+            <legend class="mb-2 font-medium text-slate-100">Location</legend>
+            <p id="location-filter-help" class="mb-2 text-sm text-slate-400">
+              Choose any locations to include. Click an option to toggle it.
+            </p>
+            <div class="max-h-52 space-y-2 overflow-y-auto rounded-md border border-slate-600 bg-slate-950 p-3">
+              {locations.map((location) => (
+                <label class="flex items-start gap-3 text-slate-100">
+                  <input
+                    type="checkbox"
+                    name="location"
+                    value={location}
+                    aria-describedby="location-filter-help"
+                    class="mt-1 h-4 w-4 accent-[#2E6CFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2E6CFC]"
+                    data-testid="location-filter-option"
+                  />
+                  <span>{location}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div class="sm:col-span-2">
+            <button
+              type="button"
+              class="rounded-md border border-slate-600 px-4 py-2 font-medium text-slate-100 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2E6CFC]"
+              data-testid="filters-reset"
+            >
+              Clear filters
+            </button>
+          </div>
+        </section>
+
+        <div
+          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+          data-testid="roles-grid"
+        >
+          {jobs.map((job) => (
+            <div
+              data-testid="role-filter-item"
+              data-job-slug={job.slug}
+              data-department={job.department}
+              data-location={job.location}
+            >
+              <RoleCard job={job} />
+            </div>
+          ))}
+        </div>
+        <p
+          class="mt-6 text-slate-300"
+          role="status"
+          aria-live="polite"
+          data-testid="role-filter-empty"
+          hidden
+        >
+          No roles match the selected filters. Adjust your selections or clear the filters.
+        </p>
+        <script type="application/json" id="jobs-data" set:html={jobsJson}></script>
+      </>
     )}
   </div>
 </Layout>
+
+<script>
+  import { filterJobs } from '../lib/jobs';
+  import type { Job } from '../types/job';
+
+  const jobsData = document.getElementById('jobs-data');
+  const departmentFilters = document.querySelectorAll<HTMLInputElement>(
+    '[data-testid="department-filter-option"]',
+  );
+  const locationFilters = document.querySelectorAll<HTMLInputElement>(
+    '[data-testid="location-filter-option"]',
+  );
+  const resetFilters = document.querySelector<HTMLButtonElement>('[data-testid="filters-reset"]');
+  const emptyState = document.querySelector<HTMLElement>('[data-testid="role-filter-empty"]');
+  const roleItems = document.querySelectorAll<HTMLElement>('[data-testid="role-filter-item"]');
+
+  if (
+    jobsData &&
+    departmentFilters.length > 0 &&
+    locationFilters.length > 0 &&
+    resetFilters &&
+    emptyState
+  ) {
+    const jobs = JSON.parse(jobsData.textContent ?? '[]') as Job[];
+
+    /** Apply the checked filters to the rendered role cards. */
+    const updateRoles = (): void => {
+      const selectedDepartments = Array.from(departmentFilters)
+        .filter((option) => option.checked)
+        .map((option) => option.value);
+      const selectedLocations = Array.from(locationFilters)
+        .filter((option) => option.checked)
+        .map((option) => option.value);
+      const matchingSlugs = new Set(
+        filterJobs(jobs, selectedDepartments, selectedLocations).map((job) => job.slug),
+      );
+
+      roleItems.forEach((roleItem) => {
+        roleItem.hidden = !matchingSlugs.has(roleItem.dataset.jobSlug ?? '');
+      });
+      emptyState.hidden = matchingSlugs.size > 0;
+    };
+
+    departmentFilters.forEach((option) => option.addEventListener('change', updateRoles));
+    locationFilters.forEach((option) => option.addEventListener('change', updateRoles));
+    resetFilters.addEventListener('click', () => {
+      departmentFilters.forEach((option) => {
+        option.checked = false;
+      });
+      locationFilters.forEach((option) => {
+        option.checked = false;
+      });
+      updateRoles();
+    });
+  }
+</script>
